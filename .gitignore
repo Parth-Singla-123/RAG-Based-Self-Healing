@@ -1,0 +1,26 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment and secrets
+.env
+.env.*
+
+# IDE/editor
+.vscode/
+.idea/
+
+# RAG and runtime artifacts
+chroma_db/
+*.log
+
+# Evaluation outputs
+ieee_evaluation_results.csv
+
+# OS files
+.DS_Store
+Thumbs.db
