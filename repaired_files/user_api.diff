@@ -1,0 +1,18 @@
+--- D:\College Projects\BTP\btp-project\cicd-benchmark\src\user_api.py
++++ D:\College Projects\BTP\btp-project\repaired_files\user_api.py
+@@ -1,2 +1,14 @@
+ def get_user_data(user_id: int) -> dict:
+-    return {'id': user_id, 'name': 'John Doe', 'is_active': 'true'}
++    """Return a dictionary representing user data.
++
++    Args:
++        user_id (int): The unique identifier of the user.
++
++    Returns:
++        dict: A dictionary containing the user's id, name, and active status as a boolean.
++    """
++    return {
++        "id": user_id,
++        "name": "John Doe",
++        "is_active": True,
++    }

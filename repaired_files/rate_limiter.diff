@@ -1,0 +1,10 @@
+--- D:\College Projects\BTP\btp-project\cicd-benchmark\src\rate_limiter.py
++++ D:\College Projects\BTP\btp-project\repaired_files\rate_limiter.py
+@@ -4,5 +4,6 @@
+         self.requests = {}
+ 
+     def allow_request(self, client_id: str) -> bool:
+-        self.requests[client_id] += 1
++        # Initialize the request count for a new client if needed
++        self.requests[client_id] = self.requests.get(client_id, 0) + 1
+         return self.requests[client_id] <= self.limit

@@ -1,0 +1,6 @@
+System / Ablation Variant,Pass@1 Repair Rate,Pass@3 Recovery Rate,Triage Gate Accuracy,False Remediation Rate (FRR),Avg MTTR Latency
+LogSage-Style Static Tool Baseline,0.00% (0/20 code bugs),0.00% (0/20 code bugs),83.33%,0.00%,N/A
+B1: Raw Log LLM (No AST-RAG Context),15.00% (3/20),15.00% (3/20),66.67% (No Gate),100.00% (10/10 unsafe),3.80s
+B2: Untriaged AST-RAG + One-Shot LLM,75.00% (15/20),75.00% (15/20),66.67% (No Gate),100.00% (10/10 unsafe),4.15s
+B4: Triage + AST-RAG + One-Shot (Pass@1),75.00% (15/20),75.00% (15/20),100.00%,0.00%,3.65s
+"B5: Proposed Full Agentic System (Pass@3, Avg 1.25 tries)",75.00% (15/20),100.00% (20/20),100.00%,0.00% (0/10 unsafe),5.71s

@@ -1,3 +1,4 @@
+import ast
 import glob
 from pathlib import Path
 import re
@@ -27,16 +28,56 @@ def _resolve_repo_path(repo_path: str) -> Path:
     return candidates[0]
 
 
-def _extract_target_modules(error_log: str) -> list[str]:
-    matches = re.findall(r"tests/test_([a-zA-Z0-9_]+)\.py", error_log)
+def _extract_symbols_from_source(source_code: str) -> list[str]:
+    try:
+        tree = ast.parse(source_code)
+    except SyntaxError:
+        return []
+
+    symbols = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            symbols.append(node.name)
+
     # Preserve order while removing duplicates.
     seen = set()
     ordered = []
-    for module in matches:
-        if module not in seen:
-            seen.add(module)
-            ordered.append(module)
+    for symbol in symbols:
+        if symbol not in seen:
+            seen.add(symbol)
+            ordered.append(symbol)
     return ordered
+
+
+def _extract_trace_signals(error_log: str) -> dict:
+    file_path_matches = re.findall(r"[\w./\\-]+\.py", error_log)
+    traceback_in_matches = re.findall(r"in\s+([a-zA-Z_][a-zA-Z0-9_]*)", error_log)
+    callable_matches = re.findall(r"([a-zA-Z_][a-zA-Z0-9_]*)\(", error_log)
+    test_module_matches = re.findall(r"test_([a-zA-Z0-9_]+)\.py", error_log)
+
+    normalized_paths = []
+    for match in file_path_matches:
+        normalized_paths.append(match.replace("\\", "/").lower())
+
+    # Preserve order while removing duplicates.
+    def _ordered_unique(items: list[str]) -> list[str]:
+        seen = set()
+        ordered = []
+        for item in items:
+            if item not in seen:
+                seen.add(item)
+                ordered.append(item)
+        return ordered
+
+    symbols = _ordered_unique(traceback_in_matches + callable_matches)
+    fallback_modules = _ordered_unique(test_module_matches)
+    paths = _ordered_unique(normalized_paths)
+
+    return {
+        "paths": paths,
+        "symbols": symbols,
+        "fallback_modules": fallback_modules,
+    }
 
 
 def index_repository(repo_path: str):
@@ -48,10 +89,17 @@ def index_repository(repo_path: str):
 
     documents = []
     for file_path in python_files:
-        with open(file_path, "r", encoding="utf-8") as file:
-            content = file.read()
+        source_path = Path(file_path)
+        content = source_path.read_text(encoding="utf-8")
+        symbols = _extract_symbols_from_source(content)
+        rel_path = str(source_path.relative_to(repo_root)).replace("\\", "/")
 
-        metadata = {"source": file_path, "module": Path(file_path).stem}
+        metadata = {
+            "source": str(source_path),
+            "rel_path": rel_path,
+            "module": source_path.stem,
+            "symbols": ",".join(symbols),
+        }
         documents.append((content, metadata))
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
@@ -84,36 +132,70 @@ def retrieve_contexts(error_log: str, max_files: int = 3) -> list[dict]:
         embedding_function=embeddings,
     )
 
-    target_modules = _extract_target_modules(error_log)
-    results = vector_store.similarity_search(error_log, k=12)
+    trace_signals = _extract_trace_signals(error_log)
+    results = vector_store.similarity_search(error_log, k=15)
     if not results:
         return []
 
-    by_module = {}
-    for doc in results:
+    # Collapse to one candidate per source file and retain the best vector rank.
+    candidates = {}
+    for rank, doc in enumerate(results):
         source = doc.metadata.get("source", "")
-        module = Path(source).stem if source else ""
-        if module and module not in by_module:
-            by_module[module] = doc
+        if not source:
+            continue
+        if source not in candidates or rank < candidates[source]["vector_rank"]:
+            candidates[source] = {"doc": doc, "vector_rank": rank}
 
-    selected_docs = []
-    for module in target_modules:
-        if module in by_module:
-            selected_docs.append(by_module[module])
-        if len(selected_docs) >= max_files:
-            break
+    path_signals = trace_signals["paths"]
+    symbol_signals = {s.lower() for s in trace_signals["symbols"]}
+    fallback_modules = {m.lower() for m in trace_signals["fallback_modules"]}
 
-    if len(selected_docs) < max_files:
-        for doc in results:
-            if doc in selected_docs:
-                continue
-            selected_docs.append(doc)
-            if len(selected_docs) >= max_files:
-                break
+    scored = []
+    for source, item in candidates.items():
+        doc = item["doc"]
+        vector_rank = item["vector_rank"]
+        metadata = doc.metadata
+
+        rel_path = str(metadata.get("rel_path", "")).replace("\\", "/").lower()
+        module = str(metadata.get("module", "")).lower()
+        source_norm = source.replace("\\", "/").lower()
+
+        symbols_csv = str(metadata.get("symbols", ""))
+        file_symbols = [s.strip().lower() for s in symbols_csv.split(",") if s.strip()]
+
+        score = 0.0
+
+        # Vector contribution: better ranks get larger boosts.
+        score += max(0.0, 15.0 - float(vector_rank))
+
+        # Traceback file-path signals.
+        for path_signal in path_signals:
+            signal_name = Path(path_signal).name
+            if rel_path and path_signal in rel_path:
+                score += 20.0
+            elif path_signal in source_norm:
+                score += 12.0
+            elif signal_name and signal_name in source_norm:
+                score += 8.0
+
+        # Fallback module stems from test_<module>.py patterns.
+        if module and module in fallback_modules:
+            score += 8.0
+
+        # AST symbol overlap with traceback/function call signals.
+        symbol_overlap = len(symbol_signals.intersection(set(file_symbols)))
+        score += symbol_overlap * 6.0
+
+        scored.append((score, -vector_rank, doc))
+
+    scored.sort(reverse=True)
 
     contexts = []
     added_sources = set()
-    for doc in selected_docs:
+    for _, _, doc in scored:
+        if len(contexts) >= max_files:
+            break
+
         source = doc.metadata.get("source", "")
         if source in added_sources:
             continue
@@ -130,13 +212,22 @@ def retrieve_contexts(error_log: str, max_files: int = 3) -> list[dict]:
 
 
 if __name__ == "__main__":
-    repo_path = str((Path(__file__).resolve().parent.parent.parent / "cicd-benchmark").resolve())
+    repo_root = (Path(__file__).resolve().parent.parent.parent / "cicd-benchmark").resolve()
+    repo_path = str(repo_root)
     index_repository(repo_path)
+
+    indexed_files = sorted(str(path) for path in (repo_root / "src").rglob("*.py"))
+    print(f"Indexed Python files: {len(indexed_files)}")
+    for file_path in indexed_files:
+        print(file_path)
+
     demo_log = "\n".join(
         [
-            "FAILED tests/test_calculator.py::test_add",
-            "FAILED tests/test_db_connector.py::test_connect_to_db_accepts_localhost",
-            "FAILED tests/test_order_parser.py::test_get_total_price_missing_items_returns_zero",
+            "Traceback (most recent call last):",
+            "  File tests/test_order_parser.py, line 3, in test_missing_items",
+            "    assert get_total_price({'id': 1}) == 0",
+            "  File src/order_parser.py, line 6, in get_total_price",
+            "TypeError: 'NoneType' object is not iterable",
         ]
     )
     results = retrieve_contexts(demo_log, max_files=3)

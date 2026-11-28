@@ -5,7 +5,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from .log_parser import extract_error_context
+from .log_parser import extract_error_context, preprocess_raw_log
 from .rag import retrieve_context
 from .repair_agent import generate_patch
 from .triage_agent import triage_failure
@@ -23,6 +23,11 @@ class AgentState(TypedDict):
     sandbox_success: bool
     attempts: int
     branch_name: str
+
+
+def node_preprocess(state: AgentState) -> dict:
+    processed_log = preprocess_raw_log(state.get("log_content", ""))
+    return {"log_content": processed_log}
 
 
 def node_triage(state: AgentState) -> dict:
@@ -54,15 +59,23 @@ def node_repair(state: AgentState) -> dict:
 def node_verify(state: AgentState) -> dict:
     result = evaluate_patch(state["repo_path"], state["file_path"], state["fixed_code"])
     updated_log = state["log_content"]
+    updated_fixed_code = state["fixed_code"]
 
-    if not result["success"]:
+    if result.get("cleaned_code"):
+        updated_fixed_code = result["cleaned_code"]
+
+    if not result.get("success", False):
         failure_output = "\n".join(
-            part for part in [result.get("pytest_stdout", ""), result.get("pytest_stderr", "")] if part
+            part for part in [result.get("pytest_stderr", ""), result.get("pytest_stdout", "")] if part
         )
         if failure_output:
-            updated_log = updated_log + "\n" + failure_output
+            updated_log = (updated_log + "\n" + failure_output).strip()
 
-    return {"sandbox_success": result["success"], "log_content": updated_log}
+    return {
+        "sandbox_success": result.get("success", False),
+        "log_content": updated_log,
+        "fixed_code": updated_fixed_code,
+    }
 
 
 def node_pr(state: AgentState) -> dict:
@@ -87,13 +100,15 @@ def route_after_verify(state: AgentState):
 
 
 workflow = StateGraph(AgentState)
+workflow.add_node("preprocess", node_preprocess)
 workflow.add_node("triage", node_triage)
 workflow.add_node("retrieve", node_retrieve)
 workflow.add_node("repair", node_repair)
 workflow.add_node("verify", node_verify)
 workflow.add_node("pr", node_pr)
 
-workflow.set_entry_point("triage")
+workflow.set_entry_point("preprocess")
+workflow.add_edge("preprocess", "triage")
 workflow.add_conditional_edges("triage", route_after_triage)
 workflow.add_edge("retrieve", "repair")
 workflow.add_edge("repair", "verify")

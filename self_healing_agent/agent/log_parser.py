@@ -3,9 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def extract_error_context(log_file_path: str) -> str:
-    log_path = Path(log_file_path)
-    lines = log_path.read_text(encoding="utf-8").splitlines()
+def preprocess_raw_log(raw_log: str) -> str:
+    lines = raw_log.splitlines()
 
     keywords = ("FAILED", "Traceback", "Error", "Exception")
     matched_indexes = []
@@ -17,10 +16,15 @@ def extract_error_context(log_file_path: str) -> str:
             matched_indexes.extend(range(start_index, end_index))
 
     if not matched_indexes:
-        return ""
+        return raw_log.strip()
 
     ordered_indexes = sorted(set(matched_indexes))
     return "\n".join(lines[index] for index in ordered_indexes)
+
+
+def extract_error_context(log_file_path: str) -> str:
+    log_path = Path(log_file_path)
+    return preprocess_raw_log(log_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

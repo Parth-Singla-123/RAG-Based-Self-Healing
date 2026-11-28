@@ -1,0 +1,11 @@
+--- D:\College Projects\BTP\btp-project\cicd-benchmark\src\calculator.py
++++ D:\College Projects\BTP\btp-project\repaired_files\calculator.py
+@@ -1,6 +1,7 @@
+ class Calculator:
+     def add(self, a, b):
+-        return a - b
++        # Correct implementation: return the sum of a and b
++        return a + b
+ 
+     def subtract(self, a, b):
+         return a - b

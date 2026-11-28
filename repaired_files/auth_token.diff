@@ -1,0 +1,11 @@
+--- D:\College Projects\BTP\btp-project\cicd-benchmark\src\auth_token.py
++++ D:\College Projects\BTP\btp-project\repaired_files\auth_token.py
+@@ -1,2 +1,7 @@
+ def is_token_valid(issued_at: float, ttl: float, current_time: float) -> bool:
+-    return current_time > (issued_at + ttl)
++    """Return ``True`` if the token is still valid at ``current_time``.
++
++    A token is considered valid when the current time is **before or exactly at**
++    the expiration moment, which is calculated as ``issued_at + ttl``.
++    """
++    return current_time <= issued_at + ttl
